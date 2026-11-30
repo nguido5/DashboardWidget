@@ -16,6 +16,7 @@ struct DashboardWidgetApp: App {
     @AppStorage(PrefKey.hidden) private var hidden = false
     @AppStorage(PrefKey.includeAllDay) private var includeAllDay = false
     @AppStorage(PrefKey.liquidGlass) private var liquidGlass = false
+    @AppStorage(PrefKey.autoLaunchSpotify) private var autoLaunchSpotify = false
     @AppStorage(PrefKey.weatherCelsius) private var celsius = false
     @AppStorage(PrefKey.reminderShowParents) private var showParents = true
     @AppStorage(PrefKey.moduleOrder) private var orderRaw = ""
@@ -95,6 +96,7 @@ struct DashboardWidgetApp: App {
                 Toggle("Show Parent Reminders", isOn: $showParents)
                 Toggle("Use Celsius", isOn: $celsius)
                 Toggle("Liquid Glass Style", isOn: $liquidGlass)
+                Toggle("Auto-Open Spotify", isOn: $autoLaunchSpotify)
             }
             Toggle("Launch at Login", isOn: Binding(
                 get: { login.isEnabled },

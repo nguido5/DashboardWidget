@@ -155,6 +155,11 @@ struct SpotifyPlayerView: View {
             .frame(maxWidth: .infinity)
 
             HStack {
+                Button { spotify.openSpotify() } label: {
+                    Image(systemName: "arrow.up.forward.app")
+                        .foregroundStyle(.secondary)
+                }
+                .help("Open Spotify")
                 Spacer()
                 Button { spotify.toggleShuffle() } label: {
                     Image(systemName: "shuffle")

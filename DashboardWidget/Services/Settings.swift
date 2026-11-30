@@ -14,6 +14,7 @@ enum PrefKey {
     static let hidden = "widgetHidden"
     static let includeAllDay = "includeAllDayEvents"
     static let liquidGlass = "useLiquidGlass"
+    static let autoLaunchSpotify = "autoLaunchSpotify"
 }
 
 extension UserDefaults {

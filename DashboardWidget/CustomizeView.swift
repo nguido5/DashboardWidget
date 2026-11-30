@@ -17,6 +17,7 @@ struct CustomizeView: View {
     @AppStorage(PrefKey.reminderListOrder) private var reminderListOrder = RemindersDefaults.listOrder
     @AppStorage(PrefKey.reminderShowNamedLists) private var showNamedLists = true
     @AppStorage(PrefKey.reminderShowParents) private var showParents = true
+    @AppStorage(PrefKey.autoLaunchSpotify) private var autoLaunchSpotify = false
 
     @State private var query = ""
     @State private var status: String?
@@ -30,6 +31,7 @@ struct CustomizeView: View {
             modulesSection
             weatherSection
             remindersSection
+            spotifySection
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 24)
@@ -92,6 +94,17 @@ struct CustomizeView: View {
                 .font(.caption2).foregroundStyle(.secondary)
             Toggle("Always show a section for the lists named above", isOn: $showNamedLists)
             Toggle("Show the parent of subtasks (dimmed, to the right)", isOn: $showParents)
+        }
+    }
+
+    // MARK: Spotify
+
+    private var spotifySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Spotify").font(.headline)
+            Toggle("Automatically open Spotify when closed", isOn: $autoLaunchSpotify)
+            Text("When off, quitting Spotify leaves the widget idle with a button to reopen it.")
+                .font(.caption2).foregroundStyle(.secondary)
         }
     }
 

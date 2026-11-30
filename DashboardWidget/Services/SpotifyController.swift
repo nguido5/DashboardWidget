@@ -32,7 +32,8 @@ nonisolated enum SpotifyBridge {
     private static let queue = DispatchQueue(label: "DashboardWidget.spotify", qos: .userInitiated)
 
     static var isRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client")
+            .contains { !$0.isTerminated }
     }
 
     private static let stateScript = """
@@ -74,10 +75,18 @@ nonisolated enum SpotifyBridge {
 
         return await withCheckedContinuation { continuation in
             queue.async {
+                guard isRunning else {
+                    continuation.resume(returning: .notRunning)
+                    return
+                }
                 var error: NSDictionary?
                 if compiledStateScript == nil {
                     let script = NSAppleScript(source: stateScript)
                     if script?.compileAndReturnError(&error) == true { compiledStateScript = script }
+                }
+                guard isRunning else {
+                    continuation.resume(returning: .notRunning)
+                    return
                 }
                 guard let result = compiledStateScript?.executeAndReturnError(&error) else {
                     let code = (error?["NSAppleScriptErrorNumber"] as? Int) ?? 0
@@ -110,6 +119,10 @@ nonisolated enum SpotifyBridge {
         guard isRunning else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async {
+                guard isRunning else {
+                    continuation.resume()
+                    return
+                }
                 var error: NSDictionary?
                 _ = NSAppleScript(source: "tell application \"Spotify\" to \(command)")?
                     .executeAndReturnError(&error)
@@ -180,6 +193,8 @@ final class SpotifyController {
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var activeViews = 0     // Spotify cards currently on screen
+    @ObservationIgnored private var ignoreAnnouncementsUntil = Date.distantPast
+    @ObservationIgnored private var lastAutoLaunchAt = Date.distantPast
 
     private init() {}
 
@@ -203,18 +218,30 @@ final class SpotifyController {
         // .deliverImmediately: this app is almost never the active app, and macOS may otherwise
         // hold announcements until it is.
         announcements.start {
-            SpotifyController.shared.refreshAndReschedule()
+            SpotifyController.shared.handleAnnouncement()
         }
 
-        // Spotify opened or quit: resume or end polling.
+        // Spotify opened or quit: resume or end polling without relaunching on quit.
         let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            observers.append((workspace, workspace.addObserver(forName: name, object: nil, queue: .main) { note in
-                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                guard app?.bundleIdentifier == "com.spotify.client" else { return }
-                Task { @MainActor in SpotifyController.shared.refreshAndReschedule() }
-            }))
-        }
+        observers.append((workspace, workspace.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == "com.spotify.client" else { return }
+            Task { @MainActor in SpotifyController.shared.handleSpotifyLaunched() }
+        }))
+        observers.append((workspace, workspace.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == "com.spotify.client" else { return }
+            Task { @MainActor in SpotifyController.shared.handleSpotifyTerminated() }
+        }))
+        observers.append((NotificationCenter.default, NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in SpotifyController.shared.autoLaunchIfNeeded() }
+        }))
 
         refreshAndReschedule()      // one fetch now, even if covered, so the state is current
     }
@@ -237,6 +264,7 @@ final class SpotifyController {
     func visibilityChanged() {
         guard isStarted else { return }
         restartPolling()
+        autoLaunchIfNeeded()
     }
 
     private func restartPolling() {
@@ -274,6 +302,7 @@ final class SpotifyController {
         case .notRunning:
             status = .notRunning
             isPlaying = false
+            autoLaunchIfNeeded()
         case .denied:
             status = .denied
         case .failed(let text):
@@ -306,6 +335,35 @@ final class SpotifyController {
         } else {
             Task { await refresh() } // keeps the menu bar's Now Playing current
         }
+    }
+
+    private func handleAnnouncement() {
+        guard Date() >= ignoreAnnouncementsUntil else { return }
+        refreshAndReschedule()
+    }
+
+    private func handleSpotifyLaunched() {
+        ignoreAnnouncementsUntil = .distantPast
+        refreshAndReschedule()
+    }
+
+    private func handleSpotifyTerminated() {
+        ignoreAnnouncementsUntil = Date().addingTimeInterval(2)
+        pollTask?.cancel()
+        pollTask = nil
+        status = .notRunning
+        isPlaying = false
+        autoLaunchIfNeeded()
+    }
+
+    func autoLaunchIfNeeded() {
+        guard isStarted,
+              WidgetState.shared.isOnScreen,
+              status == .notRunning,
+              UserDefaults.standard.flag(PrefKey.autoLaunchSpotify, default: false),
+              Date().timeIntervalSince(lastAutoLaunchAt) >= 10 else { return }
+        lastAutoLaunchAt = Date()
+        openSpotify()
     }
 
     func progress(at date: Date) -> Double {
