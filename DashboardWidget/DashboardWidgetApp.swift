@@ -173,6 +173,7 @@ struct DashboardWidgetApp: App {
                 set: { _ in spotify.toggleShuffle() }
             ))
             Divider()
+            Toggle("Auto-Open When Closed", isOn: $autoLaunchSpotify)
             Button("Open Spotify") { spotify.openSpotify() }
         }
     }

@@ -137,9 +137,9 @@ nonisolated enum SpotifyBridge {
 /// Listens for the notice Spotify posts on play, pause, skip, and song change.
 /// Uses the selector-based API because only it can ask for immediate delivery.
 final class SpotifyAnnouncements: NSObject {
-    private var handler: (() -> Void)?
+    private var handler: ((String?) -> Void)?
 
-    func start(_ handler: @escaping () -> Void) {
+    func start(_ handler: @escaping (String?) -> Void) {
         guard self.handler == nil else { return }
         self.handler = handler
         DistributedNotificationCenter.default().addObserver(
@@ -155,7 +155,8 @@ final class SpotifyAnnouncements: NSObject {
     }
 
     @objc private func received(_ notification: Notification) {
-        handler?()      // delivered on the main thread's run loop
+        let playerState = notification.userInfo?["Player State"] as? String
+        handler?(playerState)      // delivered on the main thread's run loop
     }
 }
 
@@ -190,6 +191,7 @@ final class SpotifyController {
     @ObservationIgnored private var seekToken = 0
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var announcementTask: Task<Void, Never>?
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var activeViews = 0     // Spotify cards currently on screen
@@ -217,8 +219,8 @@ final class SpotifyController {
         // visibility is what made the widget miss pauses and song changes.)
         // .deliverImmediately: this app is almost never the active app, and macOS may otherwise
         // hold announcements until it is.
-        announcements.start {
-            SpotifyController.shared.handleAnnouncement()
+        announcements.start { playerState in
+            SpotifyController.shared.handleAnnouncement(playerState: playerState)
         }
 
         // Spotify opened or quit: resume or end polling without relaunching on quit.
@@ -252,6 +254,8 @@ final class SpotifyController {
         isStarted = false
         pollTask?.cancel()
         pollTask = nil
+        announcementTask?.cancel()
+        announcementTask = nil
         announcements.stop()
         for (center, observer) in observers { center.removeObserver(observer) }
         observers = []
@@ -337,9 +341,21 @@ final class SpotifyController {
         }
     }
 
-    private func handleAnnouncement() {
+    private func handleAnnouncement(playerState: String?) {
         guard Date() >= ignoreAnnouncementsUntil else { return }
-        refreshAndReschedule()
+        announcementTask?.cancel()
+        if playerState == "Stopped" {
+            isPlaying = false
+        }
+        // Delay slightly so a PlaybackStateChanged sent right as Spotify quits
+        // doesn't fire AppleScript (which would relaunch Spotify) before
+        // didTerminateApplicationNotification arrives.
+        let delay: Duration = playerState == "Stopped" ? .seconds(1.5) : .milliseconds(350)
+        announcementTask = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, Date() >= ignoreAnnouncementsUntil else { return }
+            refreshAndReschedule()
+        }
     }
 
     private func handleSpotifyLaunched() {
@@ -349,6 +365,8 @@ final class SpotifyController {
 
     private func handleSpotifyTerminated() {
         ignoreAnnouncementsUntil = Date().addingTimeInterval(2)
+        announcementTask?.cancel()
+        announcementTask = nil
         pollTask?.cancel()
         pollTask = nil
         status = .notRunning
